@@ -1,3 +1,6 @@
+import android.content.Context
+import android.provider.Settings
+
 fun isAccOn(ctx: Context): Boolean {
     val expected = android.content.ComponentName(
         ctx,
