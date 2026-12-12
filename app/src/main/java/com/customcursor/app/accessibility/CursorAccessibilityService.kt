@@ -1,15 +1,25 @@
 package com.customcursor.app.accessibility
 
 import android.accessibilityservice.AccessibilityService
-import android.content.*
-import android.graphics.*
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
 import android.os.Build
-import android.view.*
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import com.customcursor.app.model.CursorConfig
 import com.customcursor.app.model.CursorShape
 import com.customcursor.app.service.CursorOverlayService
-import kotlin.math.*
+import kotlin.math.cos
+import kotlin.math.sin
 
 class CursorAccessibilityService : AccessibilityService() {
 
@@ -19,20 +29,33 @@ class CursorAccessibilityService : AccessibilityService() {
     private var cfg = CursorConfig()
 
     private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(ctx: Context, i: Intent) {
-            if (i.action == CursorOverlayService.ACTION_UPDATE_CONFIG) {
-                cfg = cfg.copy(
-                    shape = CursorShape.entries.find {
-                        it.name == i.getStringExtra(CursorOverlayService.EXTRA_CONFIG_SHAPE)
-                    } ?: cfg.shape,
-                    sizeDp = i.getFloatExtra(CursorOverlayService.EXTRA_CONFIG_SIZE, cfg.sizeDp),
-                    fillColorArgb = i.getIntExtra(CursorOverlayService.EXTRA_FILL_COLOR, cfg.fillColorArgb),
-                    borderColorArgb = i.getIntExtra(CursorOverlayService.EXTRA_BORDER_COLOR, cfg.borderColorArgb),
-                    borderThicknessDp = i.getFloatExtra(CursorOverlayService.EXTRA_BORDER_THICK, cfg.borderThicknessDp),
-                    opacity = i.getFloatExtra(CursorOverlayService.EXTRA_OPACITY, cfg.opacity)
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != CursorOverlayService.ACTION_UPDATE_CONFIG) return
+
+            cfg = cfg.copy(
+                shape = CursorShape.entries.find {
+                    it.name == intent.getStringExtra(
+                        CursorOverlayService.EXTRA_CONFIG_SHAPE
+                    )
+                } ?: cfg.shape,
+                sizeDp = intent.getFloatExtra(
+                    CursorOverlayService.EXTRA_CONFIG_SIZE, cfg.sizeDp
+                ),
+                fillColorArgb = intent.getIntExtra(
+                    CursorOverlayService.EXTRA_FILL_COLOR, cfg.fillColorArgb
+                ),
+                borderColorArgb = intent.getIntExtra(
+                    CursorOverlayService.EXTRA_BORDER_COLOR, cfg.borderColorArgb
+                ),
+                borderThicknessDp = intent.getFloatExtra(
+                    CursorOverlayService.EXTRA_BORDER_THICK, cfg.borderThicknessDp
+                ),
+                opacity = intent.getFloatExtra(
+                    CursorOverlayService.EXTRA_OPACITY, cfg.opacity
                 )
-                overlay?.updateConfig(cfg)
-            }
+            )
+
+            overlay?.updateConfig(cfg)
         }
     }
 
@@ -46,6 +69,11 @@ class CursorAccessibilityService : AccessibilityService() {
             info.setMotionEventSources(InputDevice.SOURCE_MOUSE)
             setServiceInfo(info)
         }
+
+        overlay?.let { oldView ->
+            runCatching { wm.removeView(oldView) }
+        }
+        overlay = null
 
         val view = CursorOverlayView(this, cfg)
 
@@ -66,37 +94,54 @@ class CursorAccessibilityService : AccessibilityService() {
             overlay = null
         }
 
-        val filter = IntentFilter(CursorOverlayService.ACTION_UPDATE_CONFIG)
+        if (!receiverRegistered) {
+            val filter = IntentFilter(
+                CursorOverlayService.ACTION_UPDATE_CONFIG
+            )
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(receiver, filter)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(receiver, filter)
+            }
+
+            receiverRegistered = true
         }
-
-        receiverRegistered = true
     }
 
     override fun onMotionEvent(event: MotionEvent) {
-        if (Build.VERSION.SDK_INT >= 34 &&
+        if (
+            Build.VERSION.SDK_INT >= 34 &&
             event.isFromSource(InputDevice.SOURCE_MOUSE)
         ) {
-            overlay?.updatePosition(event.rawX, event.rawY)
+            val view = overlay ?: return
+
+            val screenLocation = IntArray(2)
+            view.getLocationOnScreen(screenLocation)
+
+            val localX = event.rawX - screenLocation[0]
+            val localY = event.rawY - screenLocation[1]
+
+            view.updatePosition(localX, localY)
         }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
     override fun onInterrupt() {
-        overlay?.let {
-            runCatching { wm.removeView(it) }
+        removeOverlay()
+    }
+
+    private fun removeOverlay() {
+        overlay?.let { view ->
+            runCatching { wm.removeView(view) }
         }
         overlay = null
     }
 
     override fun onDestroy() {
-        onInterrupt()
+        removeOverlay()
 
         if (receiverRegistered) {
             runCatching { unregisterReceiver(receiver) }
@@ -108,128 +153,161 @@ class CursorAccessibilityService : AccessibilityService() {
 }
 
 class CursorOverlayView(
-    ctx: Context,
+    context: Context,
     private var cfg: CursorConfig
-) : View(ctx) {
+) : View(context) {
 
-    private var cx = -999f
-    private var cy = -999f
+    private var cursorX = -1f
+    private var cursorY = -1f
 
-    private val fp = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
     }
 
     init {
-        apply()
+        applyConfig()
     }
 
-    fun updateConfig(c: CursorConfig) {
-        cfg = c
-        apply()
+    fun updateConfig(config: CursorConfig) {
+        cfg = config
+        applyConfig()
         invalidate()
     }
 
     fun updatePosition(x: Float, y: Float) {
-        cx = x
-        cy = y
+        cursorX = x
+        cursorY = y
         invalidate()
     }
 
-    private fun apply() {
-        fp.color = cfg.fillColorArgb
-        fp.alpha = (cfg.opacity.coerceIn(0f, 1f) * 255).toInt()
-        bp.color = cfg.borderColorArgb
-        bp.strokeWidth = cfg.borderThicknessDp * resources.displayMetrics.density
+    private fun applyConfig() {
+        fillPaint.color = cfg.fillColorArgb
+        fillPaint.alpha = (cfg.opacity.coerceIn(0f, 1f) * 255).toInt()
+
+        borderPaint.color = cfg.borderColorArgb
+        borderPaint.strokeWidth =
+            cfg.borderThicknessDp * resources.displayMetrics.density
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        if (cx < 0 || cy < 0) return
+        if (cursorX < 0f || cursorY < 0f) return
 
-        val s = cfg.sizeDp * resources.displayMetrics.density
+        val size = cfg.sizeDp * resources.displayMetrics.density
 
         when (cfg.shape) {
             CursorShape.ARROW -> {
-                val p = Path().apply {
-                    moveTo(cx, cy)
-                    lineTo(cx, cy + s * .75f)
-                    lineTo(cx + s * .28f, cy + s * .55f)
-                    lineTo(cx + s * .44f, cy + s * .92f)
-                    lineTo(cx + s * .56f, cy + s * .88f)
-                    lineTo(cx + s * .4f, cy + s * .5f)
-                    lineTo(cx + s * .62f, cy + s * .5f)
+                val path = Path().apply {
+                    moveTo(cursorX, cursorY)
+                    lineTo(cursorX, cursorY + size * 0.82f)
+                    lineTo(cursorX + size * 0.22f, cursorY + size * 0.61f)
+                    lineTo(cursorX + size * 0.39f, cursorY + size)
+                    lineTo(cursorX + size * 0.53f, cursorY + size * 0.94f)
+                    lineTo(cursorX + size * 0.36f, cursorY + size * 0.55f)
+                    lineTo(cursorX + size * 0.67f, cursorY + size * 0.55f)
                     close()
                 }
-                canvas.drawPath(p, fp)
-                canvas.drawPath(p, bp)
+
+                canvas.drawPath(path, fillPaint)
+                canvas.drawPath(path, borderPaint)
             }
 
             CursorShape.CIRCLE -> {
-                canvas.drawCircle(cx + s / 2, cy + s / 2, s / 2, fp)
-                canvas.drawCircle(cx + s / 2, cy + s / 2, s / 2, bp)
+                canvas.drawCircle(
+                    cursorX + size / 2,
+                    cursorY + size / 2,
+                    size / 2,
+                    fillPaint
+                )
+                canvas.drawCircle(
+                    cursorX + size / 2,
+                    cursorY + size / 2,
+                    size / 2,
+                    borderPaint
+                )
             }
 
             CursorShape.CROSSHAIR -> {
-                val g = s * .15f
-                canvas.drawLine(cx - s / 2, cy, cx - g, cy, fp)
-                canvas.drawLine(cx + g, cy, cx + s / 2, cy, fp)
-                canvas.drawLine(cx, cy - s / 2, cx, cy - g, fp)
-                canvas.drawLine(cx, cy + g, cx, cy + s / 2, fp)
-                canvas.drawCircle(cx, cy, g, bp)
+                val gap = size * 0.15f
+
+                canvas.drawLine(
+                    cursorX - size / 2, cursorY,
+                    cursorX - gap, cursorY, fillPaint
+                )
+                canvas.drawLine(
+                    cursorX + gap, cursorY,
+                    cursorX + size / 2, cursorY, fillPaint
+                )
+                canvas.drawLine(
+                    cursorX, cursorY - size / 2,
+                    cursorX, cursorY - gap, fillPaint
+                )
+                canvas.drawLine(
+                    cursorX, cursorY + gap,
+                    cursorX, cursorY + size / 2, fillPaint
+                )
+                canvas.drawCircle(cursorX, cursorY, gap, borderPaint)
             }
 
             CursorShape.DIAMOND -> {
-                val p = Path().apply {
-                    moveTo(cx + s / 2, cy)
-                    lineTo(cx + s, cy + s / 2)
-                    lineTo(cx + s / 2, cy + s)
-                    lineTo(cx, cy + s / 2)
+                val path = Path().apply {
+                    moveTo(cursorX + size / 2, cursorY)
+                    lineTo(cursorX + size, cursorY + size / 2)
+                    lineTo(cursorX + size / 2, cursorY + size)
+                    lineTo(cursorX, cursorY + size / 2)
                     close()
                 }
-                canvas.drawPath(p, fp)
-                canvas.drawPath(p, bp)
+
+                canvas.drawPath(path, fillPaint)
+                canvas.drawPath(path, borderPaint)
             }
 
             CursorShape.STAR -> {
-                val p = Path()
-                val ox = cx + s / 2
-                val oy = cy + s / 2
+                val path = Path()
+                val centerX = cursorX + size / 2
+                val centerY = cursorY + size / 2
 
                 for (i in 0 until 10) {
-                    val a = Math.PI / 5 * i - Math.PI / 2
-                    val r = if (i % 2 == 0) s / 2 else s / 2 * .4f
-                    val x = ox + r * cos(a).toFloat()
-                    val y = oy + r * sin(a).toFloat()
+                    val angle = Math.PI / 5 * i - Math.PI / 2
+                    val radius = if (i % 2 == 0) size / 2 else size * 0.2f
 
-                    if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                    val x = centerX + radius * cos(angle).toFloat()
+                    val y = centerY + radius * sin(angle).toFloat()
+
+                    if (i == 0) path.moveTo(x, y)
+                    else path.lineTo(x, y)
                 }
 
-                p.close()
-                canvas.drawPath(p, fp)
-                canvas.drawPath(p, bp)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+                canvas.drawPath(path, borderPaint)
             }
 
             CursorShape.HAND -> {
-                val p = Path().apply {
-                    moveTo(cx + s * .3f, cy + s * .4f)
-                    lineTo(cx + s * .3f, cy + s * .85f)
-                    lineTo(cx + s * .7f, cy + s * .85f)
-                    lineTo(cx + s * .7f, cy + s * .25f)
-                    lineTo(cx + s * .62f, cy + s * .25f)
-                    lineTo(cx + s * .62f, cy + s * .15f)
-                    lineTo(cx + s * .52f, cy + s * .15f)
-                    lineTo(cx + s * .52f, cy + s * .1f)
-                    lineTo(cx + s * .42f, cy + s * .1f)
-                    lineTo(cx + s * .42f, cy + s * .15f)
-                    lineTo(cx + s * .38f, cy + s * .15f)
-                    lineTo(cx + s * .38f, cy + s * .25f)
-                    lineTo(cx + s * .3f, cy + s * .25f)
+                val path = Path().apply {
+                    moveTo(cursorX + size * 0.30f, cursorY + size * 0.40f)
+                    lineTo(cursorX + size * 0.30f, cursorY + size * 0.85f)
+                    lineTo(cursorX + size * 0.70f, cursorY + size * 0.85f)
+                    lineTo(cursorX + size * 0.70f, cursorY + size * 0.25f)
+                    lineTo(cursorX + size * 0.62f, cursorY + size * 0.25f)
+                    lineTo(cursorX + size * 0.62f, cursorY + size * 0.15f)
+                    lineTo(cursorX + size * 0.52f, cursorY + size * 0.15f)
+                    lineTo(cursorX + size * 0.52f, cursorY + size * 0.10f)
+                    lineTo(cursorX + size * 0.42f, cursorY + size * 0.10f)
+                    lineTo(cursorX + size * 0.42f, cursorY + size * 0.15f)
+                    lineTo(cursorX + size * 0.38f, cursorY + size * 0.15f)
+                    lineTo(cursorX + size * 0.38f, cursorY + size * 0.25f)
+                    lineTo(cursorX + size * 0.30f, cursorY + size * 0.25f)
                     close()
                 }
-                canvas.drawPath(p, fp)
-                canvas.drawPath(p, bp)
+
+                canvas.drawPath(path, fillPaint)
+                canvas.drawPath(path, borderPaint)
             }
         }
     }
