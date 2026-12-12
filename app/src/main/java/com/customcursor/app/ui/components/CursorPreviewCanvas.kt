@@ -49,8 +49,8 @@ fun CursorPreviewCanvas(
             val border = Color(config.borderColorArgb)
             val stroke = Stroke(
                 width = config.borderThicknessDp * density,
-                cap = StrokeCap.ROUND,
-                join = StrokeJoin.ROUND
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
             )
 
             val sz = size.width
@@ -69,7 +69,6 @@ fun CursorPreviewCanvas(
                         lineTo(sz * 0.67f, sz * 0.55f)
                         close()
                     }
-
                     drawPath(path, fill)
                     drawPath(path, border, style = stroke)
                 }
@@ -81,7 +80,6 @@ fun CursorPreviewCanvas(
 
                 CursorShape.CROSSHAIR -> {
                     val gap = sz * 0.15f
-
                     drawLine(fill, Offset(cx - sz / 2, cy), Offset(cx - gap, cy), stroke.width)
                     drawLine(fill, Offset(cx + gap, cy), Offset(cx + sz / 2, cy), stroke.width)
                     drawLine(fill, Offset(cx, cy - sz / 2), Offset(cx, cy - gap), stroke.width)
@@ -97,25 +95,21 @@ fun CursorPreviewCanvas(
                         lineTo(0f, cy)
                         close()
                     }
-
                     drawPath(path, fill)
                     drawPath(path, border, style = stroke)
                 }
 
                 CursorShape.STAR -> {
                     val path = Path()
-
                     for (i in 0 until 10) {
                         val angle = Math.PI / 5 * i - Math.PI / 2
                         val radius = if (i % 2 == 0) sz / 2 else sz * 0.2f
-
                         val x = cx + radius * cos(angle).toFloat()
                         val y = cy + radius * sin(angle).toFloat()
 
                         if (i == 0) path.moveTo(x, y)
                         else path.lineTo(x, y)
                     }
-
                     path.close()
                     drawPath(path, fill)
                     drawPath(path, border, style = stroke)
@@ -138,7 +132,6 @@ fun CursorPreviewCanvas(
                         lineTo(sz * 0.30f, sz * 0.25f)
                         close()
                     }
-
                     drawPath(path, fill)
                     drawPath(path, border, style = stroke)
                 }
