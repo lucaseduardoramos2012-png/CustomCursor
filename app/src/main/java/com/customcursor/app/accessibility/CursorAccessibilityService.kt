@@ -1,4 +1,3 @@
-
 package com.customcursor.app.accessibility
 
 import android.accessibilityservice.AccessibilityService
@@ -11,14 +10,14 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.os.Build
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import com.customcursor.app.model.CursorConfig
 import com.customcursor.app.model.CursorShape
 import com.customcursor.app.service.CursorOverlayService
-import kotlin.math.cos
-import kotlin.math.sin
 
 class CursorAccessibilityService : AccessibilityService() {
 
@@ -63,6 +62,14 @@ class CursorAccessibilityService : AccessibilityService() {
 
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
+        if (Build.VERSION.SDK_INT >= 34) {
+            val info = serviceInfo
+            info.setMotionEventSources(
+                InputDevice.SOURCE_MOUSE_RELATIVE
+            )
+            setServiceInfo(info)
+        }
+
         overlay?.let { oldView ->
             runCatching { wm.removeView(oldView) }
         }
@@ -103,6 +110,16 @@ class CursorAccessibilityService : AccessibilityService() {
         }
     }
 
+    override fun onMotionEvent(event: MotionEvent) {
+        if (Build.VERSION.SDK_INT < 34) return
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) return
+
+        val dx = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X)
+        val dy = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
+
+        overlay?.moveCursor(dx, dy)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
     override fun onInterrupt() {
@@ -137,12 +154,13 @@ class CursorOverlayView(
     private var cursorY = -1f
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
     }
+
+    private val path = Path()
 
     init {
         applyConfig()
@@ -151,6 +169,20 @@ class CursorOverlayView(
     fun updateConfig(config: CursorConfig) {
         cfg = config
         applyConfig()
+        invalidate()
+    }
+
+    fun moveCursor(dx: Float, dy: Float) {
+        if (width <= 0 || height <= 0) return
+
+        if (cursorX < 0 || cursorY < 0) {
+            cursorX = width / 2f
+            cursorY = height / 2f
+        }
+
+        cursorX = (cursorX + dx).coerceIn(0f, width.toFloat())
+        cursorY = (cursorY + dy).coerceIn(0f, height.toFloat())
+
         invalidate()
     }
 
@@ -165,6 +197,23 @@ class CursorOverlayView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        // Cursor position intentionally disabled for the click test.
+
+        if (cursorX < 0 || cursorY < 0) return
+
+        val d = resources.displayMetrics.density
+        val s = cfg.sizeDp * d
+
+        path.reset()
+        path.moveTo(cursorX, cursorY)
+        path.lineTo(cursorX, cursorY + s)
+        path.lineTo(cursorX + s * 0.28f, cursorY + s * 0.72f)
+        path.lineTo(cursorX + s * 0.48f, cursorY + s * 1.05f)
+        path.lineTo(cursorX + s * 0.68f, cursorY + s * 0.94f)
+        path.lineTo(cursorX + s * 0.48f, cursorY + s * 0.62f)
+        path.lineTo(cursorX + s * 0.85f, cursorY + s * 0.62f)
+        path.close()
+
+        canvas.drawPath(path, fillPaint)
+        canvas.drawPath(path, borderPaint)
     }
 }
