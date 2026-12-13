@@ -1,3 +1,4 @@
+
 package com.customcursor.app.accessibility
 
 import android.accessibilityservice.AccessibilityService
@@ -5,6 +6,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.os.Build
 import android.view.View
@@ -13,6 +17,8 @@ import android.view.accessibility.AccessibilityEvent
 import com.customcursor.app.model.CursorConfig
 import com.customcursor.app.model.CursorShape
 import com.customcursor.app.service.CursorOverlayService
+import kotlin.math.cos
+import kotlin.math.sin
 
 class CursorAccessibilityService : AccessibilityService() {
 
@@ -119,5 +125,46 @@ class CursorAccessibilityService : AccessibilityService() {
         }
 
         super.onDestroy()
+    }
+}
+
+class CursorOverlayView(
+    context: Context,
+    private var cfg: CursorConfig
+) : View(context) {
+
+    private var cursorX = -1f
+    private var cursorY = -1f
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    init {
+        applyConfig()
+    }
+
+    fun updateConfig(config: CursorConfig) {
+        cfg = config
+        applyConfig()
+        invalidate()
+    }
+
+    private fun applyConfig() {
+        fillPaint.color = cfg.fillColorArgb
+        fillPaint.alpha = (cfg.opacity.coerceIn(0f, 1f) * 255).toInt()
+
+        borderPaint.color = cfg.borderColorArgb
+        borderPaint.strokeWidth =
+            cfg.borderThicknessDp * resources.displayMetrics.density
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        // Cursor position intentionally disabled for the click test.
     }
 }
