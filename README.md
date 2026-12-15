@@ -1,6 +1,6 @@
 # Custom Cursor — Android 15 App
 
-A premium Android 15 app that lets you customize your physical mouse pointer (Bluetooth/OTG) system-wide using two methods: Accessibility Service overlay (no-root) and Shizuku/ADB privileged API.
+A premium Android app with a configurable cursor preview and experimental system-wide mouse cursor options.
 
 ---
 
@@ -32,15 +32,14 @@ com.customcursor.app/
 
 **How it works:**
 1. `CursorAccessibilityService` registers as an Android Accessibility Service
-2. On connect it adds a `TYPE_ACCESSIBILITY_OVERLAY` transparent window via `WindowManager`
-3. On Android 14+, the service requests absolute and relative mouse motion events
-4. On each mouse move it schedules a frame and redraws the selected cursor shape
-5. The overlay loads the saved shape, size, colors, border and opacity, and receives config updates without a service restart
+2. The service does not add a window or request mouse motion sources
+3. Android routes requested motion sources exclusively to the accessibility service, which would consume mouse input instead of passing clicks to apps
+4. The renderer supports the configured shapes, size, colors, border and opacity, but Android exposes no public passive API for obtaining the global pointer position
 
 **Permissions needed:**
 - `BIND_ACCESSIBILITY_SERVICE` (granted by the user in Settings → Accessibility)
 
-**Platform limitation:** Android has no public API for a regular app to globally hide or replace the system mouse pointer. An accessibility overlay can draw over apps and leaves mouse clicks routed to the underlying app, but the system pointer may remain visible, so showing only one cursor cannot be guaranteed on Android 16, HyperOS 3 or other ROMs without privileged system access.
+**Platform limitation:** The no-root service currently preserves left/right clicks and leaves the native pointer alone, but it cannot show a moving system-wide custom cursor. Requesting `onMotionEvent` mouse sources would consume those source events, including clicks; forwarding them would require injecting/simulating input. Android has no public passive global mouse-position API or public global pointer replacement API. This limitation also applies to Android 16 and cannot be confirmed differently for POCO X6 / HyperOS 3 without device testing and OEM-supported APIs.
 
 ---
 
@@ -132,8 +131,8 @@ See `.github/workflows/build.yml` template below if you want cloud builds.
 2. Tap the purple banner → goes to **Settings → Accessibility**
 3. Enable **"Custom Cursor Overlay"** accessibility service
 4. Back in the app — configure shape, size, colors
-5. Tap **"Set Now"** (feel the haptic!) — cursor is now active system-wide
-6. Connect a Bluetooth or USB-OTG mouse and move it — you'll see your custom cursor
+5. Tap **"Set Now"** to save the cursor configuration
+6. The no-root accessibility overlay cannot currently track a global mouse without intercepting its button events; the system pointer remains in control
 
 ---
 
@@ -152,7 +151,7 @@ See `.github/workflows/build.yml` template below if you want cloud builds.
 | Android 15 haptic feedback on Set Now | ✅ |
 | DataStore persistence across app restarts | ✅ |
 | Auto-start on device reboot | ✅ |
-| Accessibility Service overlay (no root) | ✅ |
+| Accessibility overlay renderer (no-root global position unavailable without consuming mouse events) | Limited |
 | Shizuku IInputManager override (privileged) | ✅ |
 
 ---
