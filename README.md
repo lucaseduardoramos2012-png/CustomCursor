@@ -33,16 +33,14 @@ com.customcursor.app/
 **How it works:**
 1. `CursorAccessibilityService` registers as an Android Accessibility Service
 2. On connect it adds a `TYPE_ACCESSIBILITY_OVERLAY` transparent window via `WindowManager`
-3. The overlay window captures `MotionEvent` with `SOURCE_MOUSE` to track raw cursor X/Y coordinates
-4. On each mouse move it calls `invalidate()` and redraws the custom cursor shape in `onDraw()`
-5. Config updates are delivered via a local `BroadcastReceiver` — no service restart needed
+3. On Android 14+, the service requests absolute and relative mouse motion events
+4. On each mouse move it schedules a frame and redraws the selected cursor shape
+5. The overlay loads the saved shape, size, colors, border and opacity, and receives config updates without a service restart
 
 **Permissions needed:**
 - `BIND_ACCESSIBILITY_SERVICE` (granted by the user in Settings → Accessibility)
-- `SYSTEM_ALERT_WINDOW` (for the overlay window)
-- `FOREGROUND_SERVICE` (to keep service alive)
 
-**Limitation:** The native system cursor is still visible underneath on some ROMs. On AOSP Android 15 the system cursor is hidden when an accessibility overlay covers it.
+**Platform limitation:** Android has no public API for a regular app to globally hide or replace the system mouse pointer. An accessibility overlay can draw over apps and leaves mouse clicks routed to the underlying app, but the system pointer may remain visible, so showing only one cursor cannot be guaranteed on Android 16, HyperOS 3 or other ROMs without privileged system access.
 
 ---
 

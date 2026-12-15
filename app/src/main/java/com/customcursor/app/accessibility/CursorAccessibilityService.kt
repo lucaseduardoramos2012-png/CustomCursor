@@ -17,8 +17,16 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import com.customcursor.app.model.CursorConfig
+import com.customcursor.app.model.CursorConfigStore
 import com.customcursor.app.model.CursorShape
 import com.customcursor.app.service.CursorOverlayService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlin.math.cos
+import kotlin.math.sin
 
 class CursorAccessibilityService : AccessibilityService() {
 
@@ -26,6 +34,7 @@ class CursorAccessibilityService : AccessibilityService() {
     private var overlay: CursorOverlayView? = null
     private var receiverRegistered = false
     private var cfg = CursorConfig()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -51,7 +60,8 @@ class CursorAccessibilityService : AccessibilityService() {
                 ),
                 opacity = intent.getFloatExtra(
                     CursorOverlayService.EXTRA_OPACITY, cfg.opacity
-                )
+                ),
+                isEnabled = true
             )
 
             overlay?.updateConfig(cfg)
@@ -65,9 +75,9 @@ class CursorAccessibilityService : AccessibilityService() {
 
         if (Build.VERSION.SDK_INT >= 34) {
             val info = serviceInfo
-            info.flags = info.flags or
-                AccessibilityServiceInfo.FLAG_REQUEST_MOTION_EVENTS
-            info.setMotionEventSources(InputDevice.SOURCE_MOUSE_RELATIVE)
+            info.setMotionEventSources(
+                InputDevice.SOURCE_MOUSE or InputDevice.SOURCE_MOUSE_RELATIVE
+            )
             setServiceInfo(info)
         }
 
@@ -88,8 +98,15 @@ class CursorAccessibilityService : AccessibilityService() {
         try {
             wm.addView(view, params)
             overlay = view
-        } catch (_: Exception) {
+        } catch (e: WindowManager.BadTokenException) {
             overlay = null
+        } catch (e: SecurityException) {
+            overlay = null
+        }
+
+        serviceScope.launch {
+            cfg = CursorConfigStore.read(this@CursorAccessibilityService)
+            overlay?.updateConfig(cfg)
         }
 
         if (!receiverRegistered) {
@@ -110,12 +127,18 @@ class CursorAccessibilityService : AccessibilityService() {
 
     override fun onMotionEvent(event: MotionEvent) {
         if (Build.VERSION.SDK_INT < 34) return
-        if (!event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) return
+        if (!cfg.isEnabled) return
 
-        val dx = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X)
-        val dy = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
+        val view = overlay ?: return
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
+            view.moveCursorBy(
+                event.getAxisValue(MotionEvent.AXIS_RELATIVE_X),
+                event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
+            )
+        } else if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            view.moveCursorTo(event.rawX, event.rawY)
+        }
 
-        overlay?.moveCursor(dx, dy)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -139,6 +162,7 @@ class CursorAccessibilityService : AccessibilityService() {
             receiverRegistered = false
         }
 
+        serviceScope.cancel()
         super.onDestroy()
     }
 }
@@ -167,28 +191,38 @@ class CursorOverlayView(
     fun updateConfig(config: CursorConfig) {
         cfg = config
         applyConfig()
-        invalidate()
+        postInvalidateOnAnimation()
     }
 
-    fun moveCursor(dx: Float, dy: Float) {
+    fun moveCursorTo(x: Float, y: Float) {
         if (width <= 0 || height <= 0) return
 
-        if (cursorX < 0 || cursorY < 0) {
+        cursorX = x.coerceIn(0f, width.toFloat())
+        cursorY = y.coerceIn(0f, height.toFloat())
+        postInvalidateOnAnimation()
+    }
+
+    fun moveCursorBy(dx: Float, dy: Float) {
+        if (width <= 0 || height <= 0) return
+
+        if (cursorX < 0f || cursorY < 0f) {
             cursorX = width / 2f
             cursorY = height / 2f
         }
 
         cursorX = (cursorX + dx).coerceIn(0f, width.toFloat())
         cursorY = (cursorY + dy).coerceIn(0f, height.toFloat())
-
-        invalidate()
+        postInvalidateOnAnimation()
     }
 
     private fun applyConfig() {
         fillPaint.color = cfg.fillColorArgb
-        fillPaint.alpha = (cfg.opacity.coerceIn(0f, 1f) * 255).toInt()
+        fillPaint.alpha =
+            (android.graphics.Color.alpha(cfg.fillColorArgb) * cfg.opacity.coerceIn(0f, 1f)).toInt()
 
         borderPaint.color = cfg.borderColorArgb
+        borderPaint.alpha =
+            (android.graphics.Color.alpha(cfg.borderColorArgb) * cfg.opacity.coerceIn(0f, 1f)).toInt()
         borderPaint.strokeWidth =
             cfg.borderThicknessDp * resources.displayMetrics.density
     }
@@ -196,22 +230,111 @@ class CursorOverlayView(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        if (cursorX < 0 || cursorY < 0) return
+        if (!cfg.isEnabled || cursorX < 0f || cursorY < 0f) return
 
         val d = resources.displayMetrics.density
         val s = cfg.sizeDp * d
 
-        path.reset()
-        path.moveTo(cursorX, cursorY)
-        path.lineTo(cursorX, cursorY + s)
-        path.lineTo(cursorX + s * 0.28f, cursorY + s * 0.72f)
-        path.lineTo(cursorX + s * 0.48f, cursorY + s * 1.05f)
-        path.lineTo(cursorX + s * 0.68f, cursorY + s * 0.94f)
-        path.lineTo(cursorX + s * 0.48f, cursorY + s * 0.62f)
-        path.lineTo(cursorX + s * 0.85f, cursorY + s * 0.62f)
-        path.close()
+        val left = if (cfg.shape == CursorShape.ARROW || cfg.shape == CursorShape.HAND) {
+            cursorX
+        } else {
+            cursorX - s / 2f
+        }
+        val top = if (cfg.shape == CursorShape.ARROW || cfg.shape == CursorShape.HAND) {
+            cursorY
+        } else {
+            cursorY - s / 2f
+        }
+        val centerX = left + s / 2f
+        val centerY = top + s / 2f
 
+        when (cfg.shape) {
+            CursorShape.ARROW -> {
+                path.reset()
+                path.moveTo(left, top)
+                path.lineTo(left, top + s * 0.82f)
+                path.lineTo(left + s * 0.22f, top + s * 0.61f)
+                path.lineTo(left + s * 0.39f, top + s)
+                path.lineTo(left + s * 0.53f, top + s * 0.94f)
+                path.lineTo(left + s * 0.36f, top + s * 0.55f)
+                path.lineTo(left + s * 0.67f, top + s * 0.55f)
+                path.close()
+                drawPath(canvas)
+            }
+
+            CursorShape.HAND -> {
+                path.reset()
+                path.moveTo(left + s * 0.30f, top + s * 0.40f)
+                path.lineTo(left + s * 0.30f, top + s * 0.85f)
+                path.lineTo(left + s * 0.70f, top + s * 0.85f)
+                path.lineTo(left + s * 0.70f, top + s * 0.25f)
+                path.lineTo(left + s * 0.62f, top + s * 0.25f)
+                path.lineTo(left + s * 0.62f, top + s * 0.15f)
+                path.lineTo(left + s * 0.52f, top + s * 0.15f)
+                path.lineTo(left + s * 0.52f, top + s * 0.10f)
+                path.lineTo(left + s * 0.42f, top + s * 0.10f)
+                path.lineTo(left + s * 0.42f, top + s * 0.15f)
+                path.lineTo(left + s * 0.38f, top + s * 0.15f)
+                path.lineTo(left + s * 0.38f, top + s * 0.25f)
+                path.lineTo(left + s * 0.30f, top + s * 0.25f)
+                path.close()
+                drawPath(canvas)
+            }
+
+            CursorShape.CIRCLE -> {
+                canvas.drawCircle(centerX, centerY, s / 2f, fillPaint)
+                drawBorderIfVisible {
+                    canvas.drawCircle(centerX, centerY, s / 2f, borderPaint)
+                }
+            }
+
+            CursorShape.CROSSHAIR -> {
+                val gap = s * 0.15f
+                fillPaint.style = Paint.Style.STROKE
+                fillPaint.strokeWidth = cfg.borderThicknessDp * d
+                if (fillPaint.strokeWidth > 0f) {
+                    canvas.drawLine(left, centerY, centerX - gap, centerY, fillPaint)
+                    canvas.drawLine(centerX + gap, centerY, left + s, centerY, fillPaint)
+                    canvas.drawLine(centerX, top, centerX, centerY - gap, fillPaint)
+                    canvas.drawLine(centerX, centerY + gap, centerX, top + s, fillPaint)
+                }
+                fillPaint.style = Paint.Style.FILL
+                drawBorderIfVisible {
+                    canvas.drawCircle(centerX, centerY, gap, borderPaint)
+                }
+            }
+
+            CursorShape.DIAMOND -> {
+                path.reset()
+                path.moveTo(centerX, top)
+                path.lineTo(left + s, centerY)
+                path.lineTo(centerX, top + s)
+                path.lineTo(left, centerY)
+                path.close()
+                drawPath(canvas)
+            }
+
+            CursorShape.STAR -> {
+                path.reset()
+                for (i in 0 until 10) {
+                    val angle = Math.PI * i / 5 - Math.PI / 2
+                    val radius = if (i % 2 == 0) s / 2f else s * 0.2f
+                    val x = centerX + radius * cos(angle).toFloat()
+                    val y = centerY + radius * sin(angle).toFloat()
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                path.close()
+                drawPath(canvas)
+            }
+        }
+    }
+
+    private fun drawPath(canvas: Canvas) {
         canvas.drawPath(path, fillPaint)
-        canvas.drawPath(path, borderPaint)
+        drawBorderIfVisible { canvas.drawPath(path, borderPaint) }
+    }
+
+    private inline fun drawBorderIfVisible(draw: () -> Unit) {
+        if (cfg.borderThicknessDp > 0f) draw()
     }
 }
