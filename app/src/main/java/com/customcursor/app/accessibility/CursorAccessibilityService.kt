@@ -1,7 +1,6 @@
 package com.customcursor.app.accessibility
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -11,8 +10,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.os.Build
-import android.view.InputDevice
-import android.view.MotionEvent
+import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -25,10 +23,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.io.IOException
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.sin
 
 class CursorAccessibilityService : AccessibilityService() {
+
+    private companion object {
+        const val TAG = "CursorAccessibilityService"
+    }
 
     private lateinit var wm: WindowManager
     private var overlay: CursorOverlayView? = null
@@ -73,13 +77,11 @@ class CursorAccessibilityService : AccessibilityService() {
 
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
-        if (Build.VERSION.SDK_INT >= 34) {
-            val info = serviceInfo
-            info.setMotionEventSources(
-                InputDevice.SOURCE_MOUSE or InputDevice.SOURCE_MOUSE_RELATIVE
-            )
-            setServiceInfo(info)
-        }
+        Log.w(
+            TAG,
+            "Passive mouse-position tracking is unavailable; requesting mouse sources here " +
+                "would consume their clicks."
+        )
 
         removeOverlay()
 
@@ -99,14 +101,20 @@ class CursorAccessibilityService : AccessibilityService() {
             wm.addView(view, params)
             overlay = view
         } catch (e: WindowManager.BadTokenException) {
+            Log.e(TAG, "Unable to add the cursor accessibility overlay", e)
             overlay = null
         } catch (e: SecurityException) {
+            Log.e(TAG, "Permission denied while adding the cursor overlay", e)
             overlay = null
         }
 
         serviceScope.launch {
-            cfg = CursorConfigStore.read(this@CursorAccessibilityService)
-            overlay?.updateConfig(cfg)
+            try {
+                cfg = CursorConfigStore.read(this@CursorAccessibilityService)
+                overlay?.updateConfig(cfg)
+            } catch (e: IOException) {
+                Log.e(TAG, "Unable to read the saved cursor configuration", e)
+            }
         }
 
         if (!receiverRegistered) {
@@ -123,22 +131,6 @@ class CursorAccessibilityService : AccessibilityService() {
 
             receiverRegistered = true
         }
-    }
-
-    override fun onMotionEvent(event: MotionEvent) {
-        if (Build.VERSION.SDK_INT < 34) return
-        if (!cfg.isEnabled) return
-
-        val view = overlay ?: return
-        if (event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
-            view.moveCursorBy(
-                event.getAxisValue(MotionEvent.AXIS_RELATIVE_X),
-                event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
-            )
-        } else if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
-            view.moveCursorTo(event.rawX, event.rawY)
-        }
-
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -172,8 +164,9 @@ class CursorOverlayView(
     private var cfg: CursorConfig
 ) : View(context) {
 
-    private var cursorX = -1f
-    private var cursorY = -1f
+    private var cursorX = 0f
+    private var cursorY = 0f
+    private var hasCursorPosition = false
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -195,20 +188,19 @@ class CursorOverlayView(
     }
 
     fun moveCursorTo(x: Float, y: Float) {
-        if (width <= 0 || height <= 0) return
+        if (width <= 0 || height <= 0 || !x.isFinite() || !y.isFinite()) return
 
         cursorX = x.coerceIn(0f, width.toFloat())
         cursorY = y.coerceIn(0f, height.toFloat())
+        hasCursorPosition = true
         postInvalidateOnAnimation()
     }
 
     fun moveCursorBy(dx: Float, dy: Float) {
-        if (width <= 0 || height <= 0) return
-
-        if (cursorX < 0f || cursorY < 0f) {
-            cursorX = width / 2f
-            cursorY = height / 2f
-        }
+        // Relative deltas have no global origin; wait for an absolute position first.
+        if (!hasCursorPosition || width <= 0 || height <= 0 ||
+            !dx.isFinite() || !dy.isFinite()
+        ) return
 
         cursorX = (cursorX + dx).coerceIn(0f, width.toFloat())
         cursorY = (cursorY + dy).coerceIn(0f, height.toFloat())
@@ -230,20 +222,15 @@ class CursorOverlayView(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        if (!cfg.isEnabled || cursorX < 0f || cursorY < 0f) return
+        if (!cfg.isEnabled || !hasCursorPosition) return
 
         val d = resources.displayMetrics.density
         val s = cfg.sizeDp * d
 
-        val left = if (cfg.shape == CursorShape.ARROW || cfg.shape == CursorShape.HAND) {
-            cursorX
-        } else {
-            cursorX - s / 2f
-        }
-        val top = if (cfg.shape == CursorShape.ARROW || cfg.shape == CursorShape.HAND) {
-            cursorY
-        } else {
-            cursorY - s / 2f
+        val (left, top) = when (cfg.shape) {
+            CursorShape.ARROW -> cursorX to cursorY
+            CursorShape.HAND -> cursorX - s * 0.47f to cursorY - s * 0.10f
+            else -> cursorX - s / 2f to cursorY - s / 2f
         }
         val centerX = left + s / 2f
         val centerY = top + s / 2f
@@ -290,15 +277,11 @@ class CursorOverlayView(
 
             CursorShape.CROSSHAIR -> {
                 val gap = s * 0.15f
-                fillPaint.style = Paint.Style.STROKE
-                fillPaint.strokeWidth = cfg.borderThicknessDp * d
-                if (fillPaint.strokeWidth > 0f) {
-                    canvas.drawLine(left, centerY, centerX - gap, centerY, fillPaint)
-                    canvas.drawLine(centerX + gap, centerY, left + s, centerY, fillPaint)
-                    canvas.drawLine(centerX, top, centerX, centerY - gap, fillPaint)
-                    canvas.drawLine(centerX, centerY + gap, centerX, top + s, fillPaint)
-                }
-                fillPaint.style = Paint.Style.FILL
+                val armWidth = max(cfg.borderThicknessDp * d, d)
+                drawCrosshairArm(canvas, left, centerY, centerX - gap, centerY, armWidth)
+                drawCrosshairArm(canvas, centerX + gap, centerY, left + s, centerY, armWidth)
+                drawCrosshairArm(canvas, centerX, top, centerX, centerY - gap, armWidth)
+                drawCrosshairArm(canvas, centerX, centerY + gap, centerX, top + s, armWidth)
                 drawBorderIfVisible {
                     canvas.drawCircle(centerX, centerY, gap, borderPaint)
                 }
@@ -332,6 +315,26 @@ class CursorOverlayView(
     private fun drawPath(canvas: Canvas) {
         canvas.drawPath(path, fillPaint)
         drawBorderIfVisible { canvas.drawPath(path, borderPaint) }
+    }
+
+    private fun drawCrosshairArm(
+        canvas: Canvas,
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        fillWidth: Float
+    ) {
+        if (cfg.borderThicknessDp > 0f) {
+            borderPaint.strokeWidth =
+                fillWidth + 2f * cfg.borderThicknessDp * resources.displayMetrics.density
+            canvas.drawLine(startX, startY, endX, endY, borderPaint)
+        }
+
+        fillPaint.style = Paint.Style.STROKE
+        fillPaint.strokeWidth = fillWidth
+        canvas.drawLine(startX, startY, endX, endY, fillPaint)
+        fillPaint.style = Paint.Style.FILL
     }
 
     private inline fun drawBorderIfVisible(draw: () -> Unit) {
