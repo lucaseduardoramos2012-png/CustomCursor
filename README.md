@@ -168,3 +168,15 @@ See `.github/workflows/build.yml` template below if you want cloud builds.
 | Shizuku permission denied | Re-run start.sh via ADB, then grant in Shizuku app |
 | Build fails: `sdk.dir` not set | Copy `local.properties.template` → `local.properties` |
 | Gradle download hangs in Termux | Use a VPN or set `distributionUrl` to a local cache |
+🤝 Contribuições são bem-vindas
+
+
+🤝 Contributions Welcome
+
+CustomCursor is an experimental Android project exploring global mouse cursor customization.
+
+I'm looking for Android developers who can help investigate whether global cursor replacement is possible on Android 16 / HyperOS 3 while preserving native mouse movement and click behavior.
+
+If you have experience with Android input systems, PointerIcon, Shizuku, or Xiaomi's framework, your investigation and contributions are welcome!
+
+Current status: No verified solution has been found yet. The project is open to research and collaboration.
