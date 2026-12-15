@@ -1,182 +1,190 @@
-# Custom Cursor — Android 15 App
+CustomCursor
 
-A premium Android 15 app that lets you customize your physical mouse pointer (Bluetooth/OTG) system-wide using two methods: Accessibility Service overlay (no-root) and Shizuku/ADB privileged API.
+An experimental Android project focused on global mouse cursor customization.
 
----
+CustomCursor aims to allow users to customize the appearance of their physical mouse pointer when using a Bluetooth or USB-OTG mouse on Android devices.
 
-## Architecture Overview
-
-```
-com.customcursor.app/
-├── MainActivity.kt                      ← Single-activity Compose host
-├── model/CursorConfig.kt                ← Data model (shape, size, colors, opacity)
-├── viewmodel/CursorViewModel.kt         ← State + DataStore persistence
-├── ui/
-│   ├── theme/  Color.kt, Theme.kt       ← Material You dark theme
-│   ├── screens/DashboardScreen.kt       ← Main Compose dashboard UI
-│   └── components/
-│       ├── CursorPreviewCanvas.kt       ← Animated live cursor preview
-│       └── ColorPickerDialog.kt         ← Color swatch + hex input picker
-├── accessibility/
-│   └── CursorAccessibilityService.kt   ← METHOD 1: Overlay via AccessibilityService
-├── service/
-│   ├── CursorOverlayService.kt          ← Foreground service (keeps overlay alive)
-│   └── BootReceiver.kt                  ← Auto-start on reboot
-└── shizuku/
-    └── ShizukuCursorHelper.kt           ← METHOD 2: True PointerIcon via Shizuku
-```
+The project explores different approaches to replacing the native Android mouse pointer while preserving normal mouse movement, clicks, scrolling, and system behavior.
 
 ---
 
-## Method 1: Accessibility Service + Overlay (No Root)
+🚧 Development Status
 
-**How it works:**
-1. `CursorAccessibilityService` registers as an Android Accessibility Service
-2. On connect it adds a `TYPE_ACCESSIBILITY_OVERLAY` transparent window via `WindowManager`
-3. The overlay window captures `MotionEvent` with `SOURCE_MOUSE` to track raw cursor X/Y coordinates
-4. On each mouse move it calls `invalidate()` and redraws the custom cursor shape in `onDraw()`
-5. Config updates are delivered via a local `BroadcastReceiver` — no service restart needed
+Status: Experimental — Looking for developers and contributors.
 
-**Permissions needed:**
-- `BIND_ACCESSIBILITY_SERVICE` (granted by the user in Settings → Accessibility)
-- `SYSTEM_ALERT_WINDOW` (for the overlay window)
-- `FOREGROUND_SERVICE` (to keep service alive)
+Global cursor replacement has not been successfully verified on Android 16 / HyperOS 3.
 
-**Limitation:** The native system cursor is still visible underneath on some ROMs. On AOSP Android 15 the system cursor is hidden when an accessibility overlay covers it.
+The project has explored Accessibility Services, overlay windows, Android PointerIcon APIs, Shizuku, and ADB-based approaches.
 
----
+However, no confirmed solution currently meets all the project's requirements:
 
-## Method 2: Shizuku / ADB — True PointerIcon Override
+- Global cursor customization.
+- Accurate native mouse positioning.
+- Normal left and right mouse clicks.
+- Normal scrolling and movement.
+- Compatibility with Android 16 / HyperOS 3.
+- No root access required.
 
-**How it works:**
-1. Shizuku runs a persistent binder service at shell UID (2000)
-2. `ShizukuCursorHelper` uses reflection to reach `IInputManager.setCustomPointerIcon()`
-3. This directly replaces the InputFlinger-level pointer icon — no overlay, no lag
-4. Change is system-wide and persists until reboot or explicit reset
-
-**Setup:**
-```bash
-# 1. Enable Developer Options and Wireless Debugging on the device
-# 2. Pair via ADB:
-adb pair <ip>:<port>
-adb connect <ip>:<debug-port>
-
-# 3. Install Shizuku from Play Store, then start it:
-adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh
-
-# 4. Open Shizuku app → grant permission to Custom Cursor
-```
+The project remains open to research, testing, and collaboration.
 
 ---
 
-## Build Instructions
+🎯 Project Goals
 
-### Option A — Android Studio (Recommended)
-1. Extract this ZIP
-2. Open the `CustomCursor/` folder in Android Studio Hedgehog or newer
-3. Copy `local.properties.template` → `local.properties` and set your SDK path
-4. Build → Make Project  (`Ctrl+F9`)
-5. Run on device or emulator  (`Shift+F10`)
+The main objective is to create a customizable mouse pointer experience for Android.
 
-### Option B — Termux (on-device build)
+Planned capabilities include:
 
-```bash
-# ── Install prerequisites ──────────────────────────────────────────────────
-pkg update && pkg upgrade -y
-pkg install -y openjdk-17 wget unzip git
-
-# ── Install Android SDK command-line tools ─────────────────────────────────
-mkdir -p ~/android-sdk/cmdline-tools
-cd ~/android-sdk/cmdline-tools
-wget https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-unzip commandlinetools-linux-*.zip
-mv cmdline-tools latest
-rm commandlinetools-linux-*.zip
-
-export ANDROID_HOME=~/android-sdk
-export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
-
-# ── Accept licenses & install SDK components ──────────────────────────────
-yes | sdkmanager --licenses
-sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
-
-# ── Clone / extract project ───────────────────────────────────────────────
-# (copy CustomCursor.zip to Termux storage first)
-cp /sdcard/CustomCursor.zip ~/
-cd ~
-unzip CustomCursor.zip
-
-# ── Write local.properties ────────────────────────────────────────────────
-cd CustomCursor
-echo "sdk.dir=$ANDROID_HOME" > local.properties
-
-# ── Grant execute permission to gradlew ───────────────────────────────────
-chmod +x gradlew
-
-# ── Build debug APK ───────────────────────────────────────────────────────
-./gradlew assembleDebug
-
-# APK will be at:
-# app/build/outputs/apk/debug/app-debug.apk
-
-# ── Install directly to connected device ──────────────────────────────────
-adb install app/build/outputs/apk/debug/app-debug.apk
-```
-
-### Option C — GitHub Actions CI (auto-build on push)
-See `.github/workflows/build.yml` template below if you want cloud builds.
+- Custom cursor shapes.
+- Adjustable cursor size.
+- Custom fill and border colors.
+- Adjustable opacity.
+- Border thickness customization.
+- Real-time cursor preview.
+- Bluetooth and USB-OTG mouse support.
+- System-wide cursor customization.
+- Preservation of native mouse interactions.
 
 ---
 
-## Post-Install Setup
+🎨 Cursor Customization
 
-1. Open **Custom Cursor** app
-2. Tap the purple banner → goes to **Settings → Accessibility**
-3. Enable **"Custom Cursor Overlay"** accessibility service
-4. Back in the app — configure shape, size, colors
-5. Tap **"Set Now"** (feel the haptic!) — cursor is now active system-wide
-6. Connect a Bluetooth or USB-OTG mouse and move it — you'll see your custom cursor
+The application includes a visual customization interface with six cursor designs:
 
----
+1. Arrow
+2. Hand
+3. Crosshair
+4. Circle
+5. Diamond
+6. Star
 
-## Feature Checklist
+Users can experiment with different sizes, colors, borders, and opacity settings.
 
-| Feature | Status |
-|---|---|
-| 6 cursor shapes (Arrow, Hand, Crosshair, Circle, Diamond, Star) | ✅ |
-| Size slider (16–80 dp) | ✅ |
-| Fill color picker (palette + hex input) | ✅ |
-| Border color picker | ✅ |
-| Border thickness slider | ✅ |
-| Opacity control | ✅ |
-| Animated live preview | ✅ |
-| Material You (Dynamic Color) dark theme | ✅ |
-| Android 15 haptic feedback on Set Now | ✅ |
-| DataStore persistence across app restarts | ✅ |
-| Auto-start on device reboot | ✅ |
-| Accessibility Service overlay (no root) | ✅ |
-| Shizuku IInputManager override (privileged) | ✅ |
+The visual preview allows users to see their customization before applying it.
+
+Important: The preview and customization interface do not mean that global system cursor replacement is currently working.
 
 ---
 
-## Troubleshooting
+🔬 Technical Research
 
-| Problem | Fix |
-|---|---|
-| Overlay not showing | Enable the Accessibility Service in Settings |
-| Cursor position is offset | Rotate screen once to recalibrate overlay bounds |
-| Shizuku permission denied | Re-run start.sh via ADB, then grant in Shizuku app |
-| Build fails: `sdk.dir` not set | Copy `local.properties.template` → `local.properties` |
-| Gradle download hangs in Termux | Use a VPN or set `distributionUrl` to a local cache |
-🤝 Contribuições são bem-vindas
+Several Android technologies have been investigated during development.
 
+1. Accessibility Services
+
+Android Accessibility Services provide access to certain system events and allow applications to display accessibility overlays.
+
+However, receiving mouse motion events through an accessibility service can interfere with normal event delivery.
+
+A solution must preserve native mouse clicks and movement rather than intercepting them.
+
+2. Android PointerIcon API
+
+Android provides the "PointerIcon" API for customizing pointer appearance in supported contexts.
+
+However, Android 16 does not expose the older global pointer replacement method through the public "IInputManager" interface.
+
+The available APIs do not currently provide a verified system-wide replacement mechanism for this project.
+
+3. Shizuku and ADB
+
+Shizuku and ADB have also been investigated as possible ways to access additional Android system functionality.
+
+However, having elevated shell access does not automatically restore APIs that are absent from the Android version being used.
+
+A compatible and documented implementation still needs to be discovered.
+
+4. Xiaomi HyperOS
+
+The target device is the POCO X6 running Android 16 / HyperOS 3.
+
+No documented Xiaomi-specific API for global mouse pointer replacement has been confirmed so far.
+
+Further investigation into Xiaomi's framework and device-specific behavior would be valuable.
+
+---
+
+📱 Development Environment
+
+Current target environment:
+
+- Device: Xiaomi POCO X6
+- Operating system: Android 16
+- Interface: HyperOS 3
+- Input devices: Bluetooth and USB-OTG mice
+- Root: Not required by the project's intended approach
+
+The project is developed with Android technologies, including Kotlin and Jetpack Compose.
+
+---
+
+🧩 Current Project Structure
+
+The codebase includes components for:
+
+- Main application interface.
+- Cursor configuration model.
+- ViewModel and state management.
+- DataStore persistence.
+- Cursor preview rendering.
+- Accessibility service research.
+- Overlay service implementation.
+- Shizuku integration experiments.
+
+Some components represent experimental or incomplete approaches and should not be considered verified system-wide cursor functionality.
+
+---
 
 🤝 Contributions Welcome
 
-CustomCursor is an experimental Android project exploring global mouse cursor customization.
+I'm looking for Android developers, researchers, and enthusiasts who may be able to help solve this challenge.
 
-I'm looking for Android developers who can help investigate whether global cursor replacement is possible on Android 16 / HyperOS 3 while preserving native mouse movement and click behavior.
+Experience with any of the following would be especially valuable:
 
-If you have experience with Android input systems, PointerIcon, Shizuku, or Xiaomi's framework, your investigation and contributions are welcome!
+- Android Framework internals.
+- InputManager and InputFlinger.
+- PointerIcon implementation.
+- Android 15 and Android 16 internals.
+- Accessibility Services.
+- Shizuku and Binder.
+- ADB and system-level Android development.
+- Xiaomi MIUI / HyperOS framework modifications.
 
-Current status: No verified solution has been found yet. The project is open to research and collaboration.
+What I'm Looking For
+
+A technically verified approach that allows an application to replace the native mouse pointer globally while preserving:
+
+- Native mouse movement.
+- Left and right clicks.
+- Mouse wheel scrolling.
+- Normal interaction with Android applications.
+- Compatibility with Android 16 / HyperOS 3.
+- Operation without root access.
+
+If you have a possible solution, documentation, relevant source code, or a device on which you can test an approach, your contribution would be appreciated.
+
+---
+
+⚠️ Important Notes
+
+This project is experimental.
+
+Some previously investigated methods were based on older Android APIs and may not work on newer Android versions.
+
+A successful build does not guarantee that global cursor replacement works on a physical device.
+
+No unsupported API, undocumented Xiaomi feature, or unverified workaround should be considered a confirmed solution.
+
+---
+
+📌 Final Note
+
+CustomCursor started as an attempt to bring desktop-like mouse cursor customization to Android.
+
+Although Android's restrictions have made this more challenging than expected, the project is still available for anyone interested in investigating the problem.
+
+The goal is simple: a truly customizable Android mouse cursor without sacrificing native mouse functionality.
+
+Thank you to everyone willing to investigate, test, and contribute.
+
+Let's see if we can make it possible.
