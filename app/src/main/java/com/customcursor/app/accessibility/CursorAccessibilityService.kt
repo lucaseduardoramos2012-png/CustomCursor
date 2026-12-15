@@ -1,6 +1,7 @@
 package com.customcursor.app.accessibility
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -64,16 +65,13 @@ class CursorAccessibilityService : AccessibilityService() {
 
         if (Build.VERSION.SDK_INT >= 34) {
             val info = serviceInfo
-            info.setMotionEventSources(
-                InputDevice.SOURCE_MOUSE_RELATIVE
-            )
+            info.flags = info.flags or
+                AccessibilityServiceInfo.FLAG_REQUEST_MOTION_EVENTS
+            info.setMotionEventSources(InputDevice.SOURCE_MOUSE_RELATIVE)
             setServiceInfo(info)
         }
 
-        overlay?.let { oldView ->
-            runCatching { wm.removeView(oldView) }
-        }
-        overlay = null
+        removeOverlay()
 
         val view = CursorOverlayView(this, cfg)
 
@@ -90,7 +88,7 @@ class CursorAccessibilityService : AccessibilityService() {
         try {
             wm.addView(view, params)
             overlay = view
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             overlay = null
         }
 
